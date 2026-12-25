@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>TIME MAZE</title>
+<style>
+:root { color-scheme: dark; --cyan:#55d6ff; --gold:#ffbd59; }
+* { box-sizing:border-box; }
+body { margin:0; background:#080d18; color:#eaf4ff; font-family:system-ui,Arial,sans-serif; }
+#app { max-width:900px; margin:auto; padding:14px; }
+header { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; }
+h1 { margin:0; letter-spacing:3px; font-size:clamp(23px,5vw,34px); color:var(--cyan); }
+.sub { color:#8fa8c5; font-size:12px; }
+.panel { background:#111d30; border:1px solid #233b58; border-radius:14px; padding:12px; margin-bottom:12px; }
+.row { display:flex; gap:8px; flex-wrap:wrap; }
+input,select,button { font:inherit; border-radius:9px; border:1px solid #35516e; padding:11px 12px; background:#0a1423; color:#fff; min-width:0; }
+input { flex:1; }
+button { background:#123e59; border-color:#24749b; cursor:pointer; font-weight:650; }
+button:active { transform:scale(.98); }
+#status { color:#9fc5df; font-size:13px; margin-top:8px; min-height:18px; }
+#gameWrap { position:relative; width:100%; overflow:hidden; border-radius:14px; border:1px solid #31506d; background:#050a12; }
+canvas { display:block; width:100%; height:auto; touch-action:none; }
+#hud { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:13px; color:#bdd2e8; margin-bottom:8px; }
+#controls { display:grid; grid-template-columns:repeat(3,58px); grid-template-rows:repeat(2,48px); gap:6px; justify-content:center; margin:12px auto 2px; }
+#controls button { padding:4px; font-size:20px; touch-action:none; user-select:none; }
+#controls button[data-dir="up"] { grid-column:2; }
+#controls button[data-dir="left"] { grid-column:1; grid-row:2; }
+#controls button[data-dir="down"] { grid-column:2; grid-row:2; }
+#controls button[data-dir="right"] { grid-column:3; grid-row:2; }
+.hidden { display:none!important; }
+.small { font-size:12px; color:#8fa8c5; line-height:1.5; }
+@media (min-width:700px) { #controls { display:none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header><div><h1>TIME MAZE</h1><div class="sub">TWO PLAYERS · ONE BROKEN TIMELINE</div></div><div class="sub">BUILD 0.1</div></header>
+
+  <section id="lobby" class="panel">
+    <div class="row">
+      <input id="name" maxlength="16" placeholder="Your player name" value="Player">
+      <input id="room" maxlength="8" placeholder="ROOM CODE">
+    </div>
+    <div class="row" style="margin-top:8px">
+      <select id="mode"><option value="coop">Co-op adventure</option><option value="versus">Competitive race</option></select>
+      <button id="join">Create / Join</button>
+    </div>
+    <div id="status">Enter the same room code as your cousin. Both players need to open this website.</div>
+  </section>
+
+  <section id="game" class="hidden">
+    <div class="panel">
+      <div id="hud"><span id="roomLabel">ROOM —</span><span id="playerLabel">Waiting for player 2</span><span>HP: 100</span></div>
+      <div id="gameWrap"><canvas id="canvas" width="750" height="570"></canvas></div>
+      <div id="controls">
+        <button data-dir="up">▲</button><button data-dir="left">◀</button>
+        <button data-dir="down">▼</button><button data-dir="right">▶</button>
+      </div>
+      <div class="small">Move with WASD / arrow keys or the touch controls. Find the glowing exit in the bottom-right corner. This first build tests online rooms and movement.</div>
+    </div>
+    <button id="leave">Leave room</button>
+  </section>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const $ = id => document.getElementById(id);
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+let roomState = null, myId = null, keys = {}, touch = {x:0,y:0}, lastMove = 0;
+
+function status(message) { $("status").textContent = message; }
+$("join").onclick = () => {
+  const code = $("room").value.trim().toUpperCase() || Math.random().toString(36).slice(2,7).toUpperCase();
+  $("room").value = code;
+  socket.emit("joinRoom", { code, name:$("name").value, mode:$("mode").value });
+};
+socket.on("connect", () => { myId = socket.id; });
+socket.on("notice", status);
+socket.on("joined", state => {
+  roomState = state;
+  $("lobby").classList.add("hidden");
+  $("game").classList.remove("hidden");
+  $("roomLabel").textContent = "ROOM " + state.code;
+  render();
+});
+socket.on("roomUpdate", state => { roomState = state; render(); });
+
+function render() {
+  if (!roomState) return;
+  const maze = roomState.maze, tile = 30;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for (let y=0;y<maze.length;y++) for (let x=0;x<maze[y].length;x++) {
+    const wall = maze[y][x] === 1;
+    ctx.fillStyle = wall ? "#17283b" : "#0b1523";
+    ctx.fillRect(x*tile,y*tile,tile-1,tile-1);
+    if (wall) {
+      ctx.fillStyle="#223d55"; ctx.fillRect(x*tile+3,y*tile+3,tile-7,3);
+    } else {
+      ctx.fillStyle="#10283a"; ctx.fillRect(x*tile+13,y*tile+13,3,3);
+    }
+  }
+  // Exit portal
+  ctx.fillStyle="#542b87"; ctx.beginPath(); ctx.arc(23.5*tile,17.5*tile,12,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle="#c48cff"; ctx.lineWidth=3; ctx.stroke();
+  ctx.fillStyle="#fff"; ctx.font="11px system-ui"; ctx.fillText("EXIT",23*tile-12,17*tile-19);
+
+  for (const p of roomState.players) {
+    ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(p.x*tile,p.y*tile,10,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle="#eaf7ff"; ctx.lineWidth=2; ctx.stroke();
+    ctx.fillStyle="#eaf4ff"; ctx.font="11px system-ui"; ctx.textAlign="center"; ctx.fillText(p.name,p.x*tile,p.y*tile-15);
+  }
+  $("playerLabel").textContent = roomState.players.length + "/2 players connected";
+}
+function direction() {
+  let x=0,y=0;
+  if (keys.ArrowLeft||keys.a) x--;
+  if (keys.ArrowRight||keys.d) x++;
+  if (keys.ArrowUp||keys.w) y--;
+  if (keys.ArrowDown||keys.s) y++;
+  x += touch.x; y += touch.y;
+  const len=Math.hypot(x,y)||1;
+  return {dx:x/len,dy:y/len};
+}
+window.addEventListener("keydown",e=>{ if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key)) e.preventDefault(); keys[e.key]=true; });
+window.addEventListener("keyup",e=>keys[e.key]=false);
+document.querySelectorAll("#controls button").forEach(btn=>{
+  const dir=btn.dataset.dir;
+  const set=(v)=>{
+    if(dir==="up") touch.y=v?-1:0;
+    if(dir==="down") touch.y=v?1:0;
+    if(dir==="left") touch.x=v?-1:0;
+    if(dir==="right") touch.x=v?1:0;
+  };
+  btn.addEventListener("pointerdown",e=>{e.preventDefault();btn.setPointerCapture(e.pointerId);set(true);});
+  btn.addEventListener("pointerup",()=>set(false));
+  btn.addEventListener("pointercancel",()=>set(false));
+  btn.addEventListener("lostpointercapture",()=>set(false));
+});
+function loop(now) {
+  if (roomState && now-lastMove>45) {
+    const d=direction();
+    if (d.dx || d.dy) { socket.emit("move",d); lastMove=now; }
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+$("leave").onclick=()=>{ location.reload(); };
+</script>
+</body>
+</html>
